@@ -372,7 +372,11 @@ func (c *clientConn) Write(p []byte) (n int, err error) {
 		return
 	}
 	if c.tlsDirect != nil && c.tlsDirect.ShouldSwitchToDirect(p) {
-		_, err = c.writer.Write(tlsdirect.MakeDirectPayload(p))
+		directPayload := tlsdirect.MakeDirectPayload(p)
+		if len(directPayload) > MaxPacketSize {
+			return c.writer.Write(p)
+		}
+		_, err = c.writer.Write(directPayload)
 		if err == nil {
 			c.plainWrite = true
 			n = len(p)

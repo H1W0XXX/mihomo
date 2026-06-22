@@ -57,6 +57,8 @@ type Method struct {
 	experimentalTLSDirect bool
 }
 
+const maxTCPChunkSize = 0xffff
+
 func NewMethod(methodName string, options C.MethodOptions) (C.Method, error) {
 	m := &Method{
 		timeFunc: options.TimeFunc,
@@ -219,7 +221,7 @@ func (c *clientConn) writeRequest(payload []byte) error {
 		c.Conn,
 		writeCipher,
 		nil,
-		buf.BufferSize-shadowio.PacketLengthBufferSize-shadowio.Overhead*2,
+		maxTCPChunkSize,
 	)
 	err = c.method.writeExtendedIdentityHeaders(requestBuffer, requestBuffer.To(c.method.keySaltLength))
 	if err != nil {
@@ -456,7 +458,11 @@ func (c *clientConn) Write(p []byte) (n int, err error) {
 		return
 	}
 	if c.tlsDirect != nil && c.tlsDirect.ShouldSwitchToDirect(p) {
-		_, err = c.writer.Write(tlsdirect.MakeDirectPayload(p))
+		directPayload := tlsdirect.MakeDirectPayload(p)
+		if len(directPayload) > maxTCPChunkSize {
+			return c.writer.Write(p)
+		}
+		_, err = c.writer.Write(directPayload)
 		if err == nil {
 			c.plainWrite = true
 			n = len(p)
