@@ -238,6 +238,11 @@ func (c *clientConn) writeRequest(payload []byte) error {
 }
 
 func (c *clientConn) readResponse() error {
+	if c.writer == nil {
+		if err := c.writeRequest(nil); err != nil {
+			return err
+		}
+	}
 	buffer := buf.NewSize(c.method.keySaltLength)
 	defer buffer.Release()
 	_, err := buffer.ReadFullFrom(c.Conn, c.method.keySaltLength)

@@ -230,7 +230,7 @@ func (c *clientConn) writeRequest(payload []byte) error {
 	common.Must(binary.Write(fixedLengthBuffer, binary.BigEndian, uint64(c.method.time().Unix())))
 	variableLengthHeaderLen := M.SocksaddrSerializer.AddrPortLen(c.destination) + 2
 	var paddingLen int
-	if len(payload) < MaxPaddingLength {
+	if len(payload) == 0 {
 		paddingLen = mRand.Intn(MaxPaddingLength) + 1
 	}
 	variableLengthHeaderLen += paddingLen
@@ -299,6 +299,11 @@ func (m *Method) writeExtendedIdentityHeaders(request *buf.Buffer, salt []byte) 
 }
 
 func (c *clientConn) readResponse() error {
+	if c.writer == nil {
+		if err := c.writeRequest(nil); err != nil {
+			return err
+		}
+	}
 	salt := buf.NewSize(c.method.keySaltLength)
 	defer salt.Release()
 	_, err := salt.ReadFullFrom(c.Conn, c.method.keySaltLength)
