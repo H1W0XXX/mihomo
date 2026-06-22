@@ -204,6 +204,7 @@ type clientConn struct {
 	readPending []byte
 	plainRead   bool
 	plainWrite  bool
+	loggedPlain bool
 }
 
 func (c *clientConn) writeRequest(payload []byte) error {
@@ -354,7 +355,12 @@ func (c *clientConn) Read(p []byte) (n int, err error) {
 		return
 	}
 	if c.plainRead {
-		return c.Conn.Read(p)
+		n, err = c.Conn.Read(p)
+		if n > 0 && !c.loggedPlain {
+			c.loggedPlain = true
+			tlsdirect.Debugf("aead2022 Read plain raw n=%d prefix=%x", n, debugPrefix(p[:n]))
+		}
+		return
 	}
 	if c.reader == nil {
 		if err = c.readResponse(); err != nil {
@@ -371,6 +377,7 @@ func (c *clientConn) Read(p []byte) (n int, err error) {
 
 		data := chunk.Bytes()
 		if payload, ok := tlsdirect.StripDirectMarker(data); ok {
+			tlsdirect.Debugf("aead2022 Read strip marker data_len=%d payload_len=%d payload_prefix=%x", len(data), len(payload), debugPrefix(payload))
 			c.plainRead = true
 			data = payload
 		} else {
@@ -378,7 +385,12 @@ func (c *clientConn) Read(p []byte) (n int, err error) {
 		}
 
 		if len(data) == 0 && c.plainRead {
-			return c.Conn.Read(p)
+			n, err = c.Conn.Read(p)
+			if n > 0 && !c.loggedPlain {
+				c.loggedPlain = true
+				tlsdirect.Debugf("aead2022 Read plain raw after marker n=%d prefix=%x", n, debugPrefix(p[:n]))
+			}
+			return
 		}
 
 		n = copy(p, data)
@@ -401,6 +413,10 @@ func (c *clientConn) ReadBuffer(buffer *buf.Buffer) error {
 		n, err := c.Conn.Read(buffer.FreeBytes())
 		if n > 0 {
 			buffer.Truncate(n)
+			if !c.loggedPlain {
+				c.loggedPlain = true
+				tlsdirect.Debugf("aead2022 ReadBuffer plain raw n=%d prefix=%x", n, debugPrefix(buffer.Bytes()[:n]))
+			}
 		}
 		return err
 	}
@@ -419,6 +435,7 @@ func (c *clientConn) ReadBuffer(buffer *buf.Buffer) error {
 
 		data := chunk.Bytes()
 		if payload, ok := tlsdirect.StripDirectMarker(data); ok {
+			tlsdirect.Debugf("aead2022 ReadBuffer strip marker data_len=%d payload_len=%d payload_prefix=%x", len(data), len(payload), debugPrefix(payload))
 			c.plainRead = true
 			data = payload
 		} else {
@@ -429,6 +446,10 @@ func (c *clientConn) ReadBuffer(buffer *buf.Buffer) error {
 			n, err := c.Conn.Read(buffer.FreeBytes())
 			if n > 0 {
 				buffer.Truncate(n)
+				if !c.loggedPlain {
+					c.loggedPlain = true
+					tlsdirect.Debugf("aead2022 ReadBuffer plain raw after marker n=%d prefix=%x", n, debugPrefix(buffer.Bytes()[:n]))
+				}
 			}
 			return err
 		}
@@ -459,9 +480,7 @@ func (c *clientConn) Write(p []byte) (n int, err error) {
 	}
 	if c.tlsDirect != nil && c.tlsDirect.ShouldSwitchToDirect(p) {
 		directPayload := tlsdirect.MakeDirectPayload(p)
-		if len(directPayload) > maxTCPChunkSize {
-			return c.writer.Write(p)
-		}
+		tlsdirect.Debugf("aead2022 Write send direct payload_len=%d wire_len=%d prefix=%x", len(p), len(directPayload), debugPrefix(p))
 		_, err = c.writer.Write(directPayload)
 		if err == nil {
 			c.plainWrite = true
@@ -506,6 +525,13 @@ func newTLSDirectState(enabled bool) *tlsdirect.State {
 		return nil
 	}
 	return &tlsdirect.State{}
+}
+
+func debugPrefix(data []byte) []byte {
+	if len(data) > 8 {
+		return data[:8]
+	}
+	return data
 }
 
 type clientPacketConn struct {
